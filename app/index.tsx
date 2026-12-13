@@ -1,24 +1,45 @@
 import { Redirect } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, View } from 'react-native';
-import { getSession } from '../lib/state/auth';
-import { apiRequest } from '../lib/api/client';
+import { ApiError, request } from '../lib/api/client';
+import { endpoints } from '../lib/api/endpoints';
+import type { Role } from '../lib/api/types';
+
+/**
+ * Single entry point. The experience is chosen from the role the server returns
+ * for /auth/me — there is no client-side role switch, so a user cannot move
+ * between the customer, merchant and driver experiences by hand.
+ */
+const ROUTE_BY_ROLE: Record<Role, string> = {
+  customer: '/(customer)',
+  merchant: '/(merchant)',
+  driver: '/(driver)',
+};
 
 export default function Index() {
-  const [path, setPath] = useState<string | null>(null);
+  const [href, setHref] = useState<string | null>(null);
+
   useEffect(() => {
     let active = true;
-    (async () => {
-      const token = await getSession();
-      if (!token) { if (active) setPath('/(auth)/login'); return; }
-      try {
-        const me = await apiRequest<{ role: string }>('/auth/me', { token });
-        const routes: Record<string, string> = { customer: '/(customer)', merchant: '/(merchant)', driver: '/(driver)' };
-        if (active) setPath(routes[me.role] ?? '/(auth)/login');
-      } catch { if (active) setPath('/(auth)/login'); }
-    })();
-    return () => { active = false; };
+    request<{ role: Role }>(endpoints.auth.me)
+      .then((me) => {
+        if (active) setHref(ROUTE_BY_ROLE[me.role] ?? '/(auth)/login');
+      })
+      .catch((err: unknown) => {
+        const unauthorized = err instanceof ApiError && err.code === 'UNAUTHORIZED';
+        if (active) setHref(unauthorized ? '/(auth)/login' : '/(auth)/login');
+      });
+    return () => {
+      active = false;
+    };
   }, []);
-  if (!path) return <View style={{ flex: 1, justifyContent: 'center' }}><ActivityIndicator /></View>;
-  return <Redirect href={path as any} />;
+
+  if (!href) {
+    return (
+      <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator />
+      </View>
+    );
+  }
+  return <Redirect href={href as never} />;
 }
